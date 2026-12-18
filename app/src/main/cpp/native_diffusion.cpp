@@ -20,6 +20,12 @@ constexpr const char* TAG = "PWOfflineMNN";
 std::mutex diagnosticMutex;
 void logInfo(const char* msg) { __android_log_print(ANDROID_LOG_INFO, TAG, "%s", msg); }
 void logError(const char* msg) { __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", msg); }
+void writeNativeStage(const std::string& path, const std::string& stage) {
+    if (path.empty()) return;
+    std::ofstream out(path, std::ios::trunc);
+    if (out.good()) out << stage << std::endl;
+    __android_log_print(ANDROID_LOG_INFO, TAG, "native stage: %s", stage.c_str());
+}
 void resetDiagnostic(const std::string& path) {
     std::lock_guard<std::mutex> lock(diagnosticMutex);
     std::ofstream out(path, std::ios::trunc);
@@ -52,7 +58,7 @@ void writeDiagnostic(const std::string& path, const std::string& stage, int samp
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_pwoffline_studio_NativeDiffusion_nativeCreate(JNIEnv* env, jobject,
-                                                        jstring modelPath, jint memoryMode) {
+                                                        jstring modelPath, jint memoryMode, jstring diagnosticPath) {
     const char* chars = env->GetStringUTFChars(modelPath, nullptr);
     if (!chars) return 0;
     const std::string path(chars);
