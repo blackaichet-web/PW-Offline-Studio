@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import androidx.documentfile.provider.DocumentFile
 import android.widget.EditText
 import android.widget.GridLayout
 import android.widget.ImageView
@@ -111,7 +112,7 @@ class MainActivity : Activity() {
                     val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                     contentResolver.takePersistableUriPermission(uri, flags)
                     prefs.edit().putString("model_tree_uri", uri.toString()).apply()
-                    status.text = "Папка модели выбрана. Движок генерации ещё не подключён."
+                    inspectModelFolder(uri)
                 }
             }
             REQUEST_IMAGES -> {
@@ -122,6 +123,22 @@ class MainActivity : Activity() {
                 saveGallery()
                 renderGallery()
             }
+        }
+    }
+
+    private fun inspectModelFolder(uri: Uri) {
+        val folder = DocumentFile.fromTreeUri(this, uri)
+        if (folder == null || !folder.isDirectory) {
+            status.text = "Не удалось открыть выбранную папку модели."
+            return
+        }
+        val required = listOf("text_encoder.mnn", "unet.mnn", "vae_decoder.mnn", "tokenizer.mtok")
+        val present = folder.listFiles().mapNotNull { it.name }.toSet()
+        val missing = required.filterNot { present.contains(it) }
+        status.text = if (missing.isEmpty()) {
+            "Файлы модели найдены. Нативный движок MNN пока не подключён."
+        } else {
+            "Папка выбрана. Не найдены: ${missing.joinToString()}"
         }
     }
 
@@ -151,6 +168,19 @@ class MainActivity : Activity() {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 try {
                     setImageURI(Uri.parse(value))
+                    setOnClickListener {
+                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(Uri.parse(value), "image/*")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(viewIntent, "Открыть изображение"))
+                    }
+                    setOnLongClickListener {
+                        imageUris.remove(value)
+                        saveGallery()
+                        renderGallery()
+                        true
+                    }
                 } catch (_: Exception) { visibility = View.GONE }
             }
             gallery.addView(image)
