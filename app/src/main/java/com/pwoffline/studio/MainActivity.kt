@@ -166,7 +166,9 @@ class MainActivity : Activity() {
                 if (missing.isNotEmpty()) error("Не найдены файлы: ${missing.joinToString()}")
                 saveDiagnosticStage("перед nativeCreate: загрузка MNN на CPU")
                 val native = NativeDiffusion()
-                handle = native.nativeCreate(modelDir.absolutePath, 0L.toInt())
+                writeNativeDiagnostic("Kotlin: immediately before nativeCreate")
+                handle = native.nativeCreate(modelDir.absolutePath, 0, nativeDiagnosticFile().absolutePath)
+                writeNativeDiagnostic("Kotlin: nativeCreate returned handle=$handle")
                 saveDiagnosticStage("nativeCreate завершился, handle=$handle")
                 if (handle == 0L) error("MNN не смог загрузить модель. Проверь формат файлов и поддержку OpenCL.")
                 val outputDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
