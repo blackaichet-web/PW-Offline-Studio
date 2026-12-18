@@ -23,12 +23,21 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install Android NDK
+        shell: bash
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          command -v sdkmanager
-          yes | sdkmanager --licenses
-          sdkmanager "platform-tools" "ndk;27.2.12479018"
+          set -euxo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          "$SDKMANAGER" --version
+          yes | "$SDKMANAGER" --licenses
+          "$SDKMANAGER" "platform-tools" "ndk;27.2.12479018"
+          test -d "$ANDROID_HOME/ndk/27.2.12479018"
 
       - name: Install build dependencies
         run: |
