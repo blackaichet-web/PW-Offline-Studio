@@ -52,21 +52,22 @@ void writeDiagnostic(const std::string& path, const std::string& stage, int samp
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_pwoffline_studio_NativeDiffusion_nativeCreate(JNIEnv* env, jobject,
-                                                        jstring modelPath, jint memoryMode) {
+                                                        jstring modelPath, jint memoryMode, jint backend) {
     const char* chars = env->GetStringUTFChars(modelPath, nullptr);
     if (!chars) return 0;
     const std::string path(chars);
     env->ReleaseStringUTFChars(modelPath, chars);
     try {
-        logInfo("nativeCreate: creating Stable Diffusion 1.5 engine with CPU backend (OpenCL disabled for diagnosis)");
+        const auto forwardType = static_cast<MNNForwardType>(backend);
+        logInfo(backend == 3 ? "nativeCreate: creating Stable Diffusion 1.5 engine with OpenCL backend" : "nativeCreate: creating Stable Diffusion 1.5 engine with CPU backend");
         auto session = std::make_unique<PWDiffusionSession>();
         session->engine.reset(Diffusion::createDiffusion(
             path, DiffusionModelType::STABLE_DIFFUSION_1_5,
-            MNNForwardType::MNN_FORWARD_CPU, static_cast<int>(memoryMode)));
+            forwardType, static_cast<int>(memoryMode)));
         if (!session->engine) { logError("MNN createDiffusion returned null"); return 0; }
-        logInfo("nativeCreate: CPU engine created; loading model files");
-        if (!session->engine->load()) { logError("MNN model load returned false"); return 0; }
-        logInfo("nativeCreate: model loaded successfully on CPU");
+        logInfo("nativeCreate: engine created; loading model files");
+        if (!session->engine->load()) { logError("MNN model load returned false for requested backend"); return 0; }
+        logInfo("nativeCreate: model loaded successfully");
         return reinterpret_cast<jlong>(session.release());
     } catch (const std::exception& e) { __android_log_print(ANDROID_LOG_ERROR, TAG, "nativeCreate exception: %s", e.what()); return 0; }
       catch (...) { logError("nativeCreate: unknown native initialization error"); return 0; }
@@ -104,7 +105,7 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
 
     try {
         writeDiagnostic(diagnosticFile, "JNI nativeGenerate: immediately before Diffusion::run");
-        logInfo("nativeGenerate: starting CPU inference");
+        logInfo("nativeGenerate: starting inference");
 
         // Persist memory snapshots during inference. The worker is always
         // stopped and joined on both normal return and C++ exception paths.
@@ -122,7 +123,7 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
         const bool ok = session->engine->run(promptText, outputFile, steps, seed, [](int) {});
         stopMemoryMonitor();
         writeDiagnostic(diagnosticFile, ok ? "JNI nativeGenerate: Diffusion::run returned true" : "JNI nativeGenerate: Diffusion::run returned false");
-        logInfo(ok ? "nativeGenerate: CPU inference completed" : "nativeGenerate: CPU inference returned false");
+        logInfo(ok ? "nativeGenerate: inference completed" : "nativeGenerate: inference returned false");
         return ok ? JNI_TRUE : JNI_FALSE;
     } catch (const std::exception& e) {
         stopMemoryMonitor();
