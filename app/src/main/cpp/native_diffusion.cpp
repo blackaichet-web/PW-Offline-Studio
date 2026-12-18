@@ -5,6 +5,9 @@
 #include <exception>
 #include <fstream>
 #include <sstream>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include "diffusion/diffusion.hpp"
 
 using MNN::DIFFUSION::Diffusion;
@@ -15,11 +18,13 @@ struct PWDiffusionSession { std::unique_ptr<Diffusion> engine; };
 constexpr const char* TAG = "PWOfflineMNN";
 void logInfo(const char* msg) { __android_log_print(ANDROID_LOG_INFO, TAG, "%s", msg); }
 void logError(const char* msg) { __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", msg); }
-void writeDiagnostic(const std::string& path, const char* stage) {
+void writeDiagnostic(const std::string& path, const std::string& stage, int sample = -1) {
     std::ofstream out(path, std::ios::trunc);
     if (out.good()) {
-        out << stage << std::endl;
-        // Capture process and system memory immediately before/after inference.
+        out << stage;
+        if (sample >= 0) out << " | sample=" << sample;
+        out << std::endl;
+        // Persist process and system memory at each checkpoint.
         std::ifstream proc("/proc/self/status");
         std::string line;
         while (std::getline(proc, line)) {
@@ -33,7 +38,7 @@ void writeDiagnostic(const std::string& path, const char* stage) {
         }
         out.flush();
     }
-    __android_log_print(ANDROID_LOG_INFO, TAG, "diagnostic: %s", stage);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "diagnostic: %s", stage.c_str());
 }
 }
 
@@ -82,7 +87,23 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
     try {
         writeDiagnostic(diagnosticFile, "JNI nativeGenerate: immediately before Diffusion::run");
         logInfo("nativeGenerate: starting CPU inference");
+
+        // Persist memory snapshots every 2 seconds during inference.
+        // If Android kills the process, the last completed snapshot remains.
+        std::atomic<bool> monitorRunning{true};
+        std::thread memoryMonitor([&]() {
+            int sample = 0;
+            while (monitorRunning.load()) {
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+                if (!monitorRunning.load()) break;
+                ++sample;
+                writeDiagnostic(diagnosticFile, "INFERENCE_RUNNING: memory monitor", sample);
+            }
+        });
+
         const bool ok = session->engine->run(promptText, outputFile, steps, seed, [](int) {});
+        monitorRunning.store(false);
+        if (memoryMonitor.joinable()) memoryMonitor.join();
         writeDiagnostic(diagnosticFile, ok ? "JNI nativeGenerate: Diffusion::run returned true" : "JNI nativeGenerate: Diffusion::run returned false");
         logInfo(ok ? "nativeGenerate: CPU inference completed" : "nativeGenerate: CPU inference returned false");
         return ok ? JNI_TRUE : JNI_FALSE;
