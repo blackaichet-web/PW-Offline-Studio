@@ -44,6 +44,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build ccache
+          sdkmanager "cmake;3.22.1"
 
       - name: Checkout MNN
         uses: actions/checkout@v4
@@ -68,8 +69,13 @@ jobs:
           find MNN/project/android/build_64 -type f -name '*.so' -exec cp -v {} mnn-android-libs/arm64-v8a/ \;
           test -n "$(find mnn-android-libs/arm64-v8a -type f -name '*.so' -print -quit)"
           cp -R MNN/include mnn-android-libs/include
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/cpp/mnn/include app/src/main/cpp/mnn/diffusion
+          cp mnn-android-libs/arm64-v8a/libMNN.so app/src/main/jniLibs/arm64-v8a/
+          cp -R MNN/include/. app/src/main/cpp/mnn/include/
+          cp -R MNN/transformers/diffusion/engine/include/. app/src/main/cpp/mnn/diffusion/
+          test -f app/src/main/cpp/mnn/diffusion/diffusion/diffusion.hpp
 
-      - name: Upload MNN native libraries
+      - name: Build integrated Android APK\n        run: gradle :app:assembleDebug -PwithMnn\n\n      - name: Upload integrated APK\n        uses: actions/upload-artifact@v4\n        with:\n          name: pw-offline-studio-mnn-debug\n          path: app/build/outputs/apk/debug/app-debug.apk\n          if-no-files-found: error\n          retention-days: 14\n\n      - name: Upload MNN native libraries
         uses: actions/upload-artifact@v4
         with:
           name: mnn-diffusion-android-arm64
