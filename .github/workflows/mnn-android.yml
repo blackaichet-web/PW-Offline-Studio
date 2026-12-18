@@ -2,6 +2,9 @@ name: Build MNN Diffusion for Android
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/mnn-android.yml'
 
 permissions:
   contents: read
