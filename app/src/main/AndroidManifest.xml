@@ -4,6 +4,7 @@
         android:label="PW Offline Studio"
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
