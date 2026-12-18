@@ -1,0 +1,64 @@
+name: Build MNN Diffusion for Android
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-mnn-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout app repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools;ndk;27.2.12479018
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build ccache
+
+      - name: Checkout MNN
+        uses: actions/checkout@v4
+        with:
+          repository: alibaba/MNN
+          ref: master
+          path: MNN
+
+      - name: Build MNN Diffusion arm64-v8a
+        working-directory: MNN/project/android
+        env:
+          ANDROID_NDK: ${{ env.ANDROID_NDK_HOME }}
+        run: |
+          mkdir -p build_64
+          cd build_64
+          ../build_64.sh "-DMNN_LOW_MEMORY=ON -DMNN_BUILD_DIFFUSION=ON -DMNN_BUILD_LLM=ON -DMNN_OPENCL=ON -DMNN_ARM82=ON -DMNN_BUILD_OPENCV=ON -DMNN_IMGCODECS=ON -DMNN_SEP_BUILD=OFF -DMNN_SUPPORT_TRANSFORMER_FUSE=ON -DCMAKE_BUILD_TYPE=Release"
+          make -j2
+          make install
+
+      - name: Collect native libraries
+        run: |
+          mkdir -p mnn-android-libs/arm64-v8a
+          find MNN/project/android/build_64 -type f -name '*.so' -exec cp -v {} mnn-android-libs/arm64-v8a/ \;
+          test -n "$(find mnn-android-libs/arm64-v8a -type f -name '*.so' -print -quit)"
+          cp -R MNN/include mnn-android-libs/include
+
+      - name: Upload MNN native libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: mnn-diffusion-android-arm64
+          path: mnn-android-libs
+          if-no-files-found: error
+          retention-days: 14
