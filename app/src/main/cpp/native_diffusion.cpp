@@ -4,6 +4,7 @@
 #include <string>
 #include <exception>
 #include <fstream>
+#include <sstream>
 #include "diffusion/diffusion.hpp"
 
 using MNN::DIFFUSION::Diffusion;
@@ -16,7 +17,22 @@ void logInfo(const char* msg) { __android_log_print(ANDROID_LOG_INFO, TAG, "%s",
 void logError(const char* msg) { __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", msg); }
 void writeDiagnostic(const std::string& path, const char* stage) {
     std::ofstream out(path, std::ios::trunc);
-    if (out.good()) { out << stage << std::endl; out.flush(); }
+    if (out.good()) {
+        out << stage << std::endl;
+        // Capture process and system memory immediately before/after inference.
+        std::ifstream proc("/proc/self/status");
+        std::string line;
+        while (std::getline(proc, line)) {
+            if (line.rfind("VmPeak:", 0) == 0 || line.rfind("VmSize:", 0) == 0 ||
+                line.rfind("VmRSS:", 0) == 0 || line.rfind("VmHWM:", 0) == 0 ||
+                line.rfind("Threads:", 0) == 0) out << line << std::endl;
+        }
+        std::ifstream mem("/proc/meminfo");
+        while (std::getline(mem, line)) {
+            if (line.rfind("MemAvailable:", 0) == 0) { out << line << std::endl; break; }
+        }
+        out.flush();
+    }
     __android_log_print(ANDROID_LOG_INFO, TAG, "diagnostic: %s", stage);
 }
 }
