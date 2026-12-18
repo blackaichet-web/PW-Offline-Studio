@@ -164,7 +164,7 @@ class MainActivity : Activity() {
                 val required = listOf("text_encoder.mnn", "unet.mnn", "vae_decoder.mnn", "tokenizer.mtok")
                 val missing = required.filterNot { File(modelDir, it).isFile }
                 if (missing.isNotEmpty()) error("Не найдены файлы: ${missing.joinToString()}")
-                saveDiagnosticStage("перед nativeCreate: загрузка MNN и OpenCL")
+                saveDiagnosticStage("перед nativeCreate: загрузка MNN на CPU")
                 val native = NativeDiffusion()
                 handle = native.nativeCreate(modelDir.absolutePath, 0L.toInt())
                 saveDiagnosticStage("nativeCreate завершился, handle=$handle")
