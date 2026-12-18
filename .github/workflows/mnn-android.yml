@@ -24,19 +24,18 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
       - name: Install Android NDK
         shell: bash
         run: |
           set -euxo pipefail
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$(command -v sdkmanager)"
-          fi
+          SDKMANAGER="$(command -v sdkmanager)"
           "$SDKMANAGER" --version
           yes | "$SDKMANAGER" --licenses
-          "$SDKMANAGER" "platform-tools" "ndk;27.2.12479018"
+          "$SDKMANAGER" "ndk;27.2.12479018"
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
 
       - name: Install build dependencies
