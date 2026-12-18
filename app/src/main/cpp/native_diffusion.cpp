@@ -93,14 +93,23 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
     const std::string promptText(promptChars), outputFile(outputChars);
     env->ReleaseStringUTFChars(prompt, promptChars);
     env->ReleaseStringUTFChars(outputPath, outputChars);
+    // Keep the monitor objects outside the try block so every exit path can
+    // stop and join the worker before its std::thread destructor runs.
+    std::atomic<bool> monitorRunning{false};
+    std::thread memoryMonitor;
+    auto stopMemoryMonitor = [&]() {
+        monitorRunning.store(false);
+        if (memoryMonitor.joinable()) memoryMonitor.join();
+    };
+
     try {
         writeDiagnostic(diagnosticFile, "JNI nativeGenerate: immediately before Diffusion::run");
         logInfo("nativeGenerate: starting CPU inference");
 
-        // Persist memory snapshots every 2 seconds during inference.
-        // If Android kills the process, the last completed snapshot remains.
-        std::atomic<bool> monitorRunning{true};
-        std::thread memoryMonitor([&]() {
+        // Persist memory snapshots during inference. The worker is always
+        // stopped and joined on both normal return and C++ exception paths.
+        monitorRunning.store(true);
+        memoryMonitor = std::thread([&]() {
             int sample = 0;
             while (monitorRunning.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -111,13 +120,21 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
         });
 
         const bool ok = session->engine->run(promptText, outputFile, steps, seed, [](int) {});
-        monitorRunning.store(false);
-        if (memoryMonitor.joinable()) memoryMonitor.join();
+        stopMemoryMonitor();
         writeDiagnostic(diagnosticFile, ok ? "JNI nativeGenerate: Diffusion::run returned true" : "JNI nativeGenerate: Diffusion::run returned false");
         logInfo(ok ? "nativeGenerate: CPU inference completed" : "nativeGenerate: CPU inference returned false");
         return ok ? JNI_TRUE : JNI_FALSE;
-    } catch (const std::exception& e) { writeDiagnostic(diagnosticFile, "JNI nativeGenerate: caught C++ exception"); __android_log_print(ANDROID_LOG_ERROR, TAG, "nativeGenerate exception: %s", e.what()); return JNI_FALSE; }
-      catch (...) { writeDiagnostic(diagnosticFile, "JNI nativeGenerate: caught unknown C++ exception"); logError("nativeGenerate: unknown CPU inference error"); return JNI_FALSE; }
+    } catch (const std::exception& e) {
+        stopMemoryMonitor();
+        writeDiagnostic(diagnosticFile, "JNI nativeGenerate: caught C++ exception");
+        __android_log_print(ANDROID_LOG_ERROR, TAG, "nativeGenerate exception: %s", e.what());
+        return JNI_FALSE;
+    } catch (...) {
+        stopMemoryMonitor();
+        writeDiagnostic(diagnosticFile, "JNI nativeGenerate: caught unknown C++ exception");
+        logError("nativeGenerate: unknown CPU inference error");
+        return JNI_FALSE;
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
