@@ -9,7 +9,7 @@ using MNN::DIFFUSION::Diffusion;
 using MNN::DIFFUSION::DiffusionModelType;
 
 namespace {
-struct Session { std::unique_ptr<Diffusion> engine; };
+struct PWDiffusionSession { std::unique_ptr<Diffusion> engine; };
 constexpr const char* TAG = "PWOfflineMNN";
 void logError(const char* msg) { __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", msg); }
 }
@@ -22,7 +22,7 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeCreate(JNIEnv* env, jobject,
     const std::string path(chars);
     env->ReleaseStringUTFChars(modelPath, chars);
     try {
-        auto session = std::make_unique<Session>();
+        auto session = std::make_unique<PWDiffusionSession>();
         session->engine.reset(Diffusion::createDiffusion(
             path, DiffusionModelType::STABLE_DIFFUSION_1_5,
             MNNForwardType::MNN_FORWARD_OPENCL, static_cast<int>(memoryMode)));
@@ -36,7 +36,7 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeCreate(JNIEnv* env, jobject,
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, jlong handle,
     jstring prompt, jstring outputPath, jint steps, jint seed) {
-    auto* session = reinterpret_cast<Session*>(handle);
+    auto* session = reinterpret_cast<PWDiffusionSession*>(handle);
     if (!session || !session->engine) return JNI_FALSE;
     const char* promptChars = env->GetStringUTFChars(prompt, nullptr);
     const char* outputChars = env->GetStringUTFChars(outputPath, nullptr);
@@ -57,5 +57,5 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_pwoffline_studio_NativeDiffusion_nativeRelease(JNIEnv*, jobject, jlong handle) {
-    delete reinterpret_cast<Session*>(handle);
+    delete reinterpret_cast<PWDiffusionSession*>(handle);
 }
