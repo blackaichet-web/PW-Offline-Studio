@@ -35,8 +35,11 @@ class MainActivity : Activity() {
         buildScreen()
         renderGallery()
         val previousStage = prefs.getString("diagnostic_stage", null)
-        if (!previousStage.isNullOrBlank() && previousStage != "Генерация завершилась успешно") {
-            status.text = "Диагностика: предыдущий запуск остановился на этапе — $previousStage. Нажми генерацию ещё раз для проверки."
+        val nativeStage = nativeDiagnosticFile().takeIf { it.isFile }?.readText()?.trim().orEmpty()
+        if (nativeStage.isNotBlank()) {
+            status.text = "Диагностика MNN: $nativeStage"
+        } else if (!previousStage.isNullOrBlank() && previousStage != "Генерация завершилась успешно") {
+            status.text = "Диагностика: предыдущий запуск остановился на этапе — $previousStage."
         }
     }
 
@@ -135,6 +138,12 @@ class MainActivity : Activity() {
         prefs.edit().putString("diagnostic_stage", stage).commit()
     }
 
+    private fun nativeDiagnosticFile() = File(filesDir, "mnn_native_diagnostic.txt")
+
+    private fun writeNativeDiagnostic(stage: String) {
+        nativeDiagnosticFile().writeText("${System.currentTimeMillis()} | $stage")
+    }
+
     private fun generateImage() {
         val tree = prefs.getString("model_tree_uri", null)?.let(Uri::parse)
         val text = prompt.text.toString().trim()
@@ -163,8 +172,9 @@ class MainActivity : Activity() {
                 val outputDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
                 outputDir.mkdirs()
                 val output = File(outputDir, "pw_${System.currentTimeMillis()}.png")
+                writeNativeDiagnostic("Kotlin: подготовка к nativeGenerate")
                 saveDiagnosticStage("перед nativeGenerate: запуск генерации")
-                val ok = native.nativeGenerate(handle, text, output.absolutePath, 20, (System.currentTimeMillis() % Int.MAX_VALUE).toInt())
+                val ok = native.nativeGenerate(handle, text, output.absolutePath, 20, (System.currentTimeMillis() % Int.MAX_VALUE).toInt(), nativeDiagnosticFile().absolutePath)
                 saveDiagnosticStage("nativeGenerate завершился: $ok")
                 if (!ok || !output.isFile || output.length() == 0L) error("Движок не смог создать изображение.")
                 val uri = Uri.fromFile(output)
