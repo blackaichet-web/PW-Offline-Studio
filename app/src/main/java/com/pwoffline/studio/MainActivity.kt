@@ -34,6 +34,10 @@ class MainActivity : Activity() {
         imageUris.addAll(prefs.getStringSet("gallery_uris", emptySet()).orEmpty())
         buildScreen()
         renderGallery()
+        val previousStage = prefs.getString("diagnostic_stage", null)
+        if (!previousStage.isNullOrBlank() && previousStage != "Генерация завершилась успешно") {
+            status.text = "Диагностика: предыдущий запуск остановился на этапе — $previousStage. Нажми генерацию ещё раз для проверки."
+        }
     }
 
     private fun buildScreen() {
@@ -127,6 +131,10 @@ class MainActivity : Activity() {
         status.text = if (missing.isEmpty()) "Файлы модели найдены. Можно пробовать запуск." else "Не найдены: ${missing.joinToString()}"
     }
 
+    private fun saveDiagnosticStage(stage: String) {
+        prefs.edit().putString("diagnostic_stage", stage).commit()
+    }
+
     private fun generateImage() {
         val tree = prefs.getString("model_tree_uri", null)?.let(Uri::parse)
         val text = prompt.text.toString().trim()
@@ -137,28 +145,36 @@ class MainActivity : Activity() {
         executor.execute {
             var handle = 0L
             try {
+                saveDiagnosticStage("начало копирования файлов модели")
                 val modelDir = File(filesDir, "models/sd15")
                 if (modelDir.exists()) modelDir.deleteRecursively()
                 modelDir.mkdirs()
                 val source = DocumentFile.fromTreeUri(this, tree) ?: error("Папка модели недоступна")
                 copyTree(source, modelDir)
+                saveDiagnosticStage("копирование модели завершено")
                 val required = listOf("text_encoder.mnn", "unet.mnn", "vae_decoder.mnn", "tokenizer.mtok")
                 val missing = required.filterNot { File(modelDir, it).isFile }
                 if (missing.isNotEmpty()) error("Не найдены файлы: ${missing.joinToString()}")
+                saveDiagnosticStage("перед nativeCreate: загрузка MNN и OpenCL")
                 val native = NativeDiffusion()
                 handle = native.nativeCreate(modelDir.absolutePath, 0L.toInt())
+                saveDiagnosticStage("nativeCreate завершился, handle=$handle")
                 if (handle == 0L) error("MNN не смог загрузить модель. Проверь формат файлов и поддержку OpenCL.")
                 val outputDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
                 outputDir.mkdirs()
                 val output = File(outputDir, "pw_${System.currentTimeMillis()}.png")
+                saveDiagnosticStage("перед nativeGenerate: запуск генерации")
                 val ok = native.nativeGenerate(handle, text, output.absolutePath, 20, (System.currentTimeMillis() % Int.MAX_VALUE).toInt())
+                saveDiagnosticStage("nativeGenerate завершился: $ok")
                 if (!ok || !output.isFile || output.length() == 0L) error("Движок не смог создать изображение.")
                 val uri = Uri.fromFile(output)
                 runOnUiThread {
                     if (!imageUris.contains(uri.toString())) imageUris.add(uri.toString())
                     saveGallery(); renderGallery(); status.text = "Готово: ${output.name}"
+                    saveDiagnosticStage("Генерация завершилась успешно")
                 }
             } catch (e: Exception) {
+                saveDiagnosticStage("ошибка Java: ${e.javaClass.simpleName}: ${e.message ?: "без сообщения"}")
                 runOnUiThread { status.text = "Ошибка генерации: ${e.message ?: "неизвестная ошибка"}" }
             } finally {
                 if (handle != 0L) try { NativeDiffusion().nativeRelease(handle) } catch (_: Exception) {}
