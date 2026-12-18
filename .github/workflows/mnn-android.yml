@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/mnn-android.yml'
       - 'app/src/main/AndroidManifest.xml'
+      - 'app/src/main/java/**'
       - 'app/src/main/cpp/**'
       - 'app/build.gradle'
 
