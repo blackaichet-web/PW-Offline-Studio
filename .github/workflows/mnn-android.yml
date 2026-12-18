@@ -80,7 +80,18 @@ jobs:
           cp -R MNN/transformers/diffusion/engine/include/. app/src/main/cpp/mnn/diffusion/
           test -f app/src/main/cpp/mnn/diffusion/diffusion/diffusion.hpp
 
-      - name: Build integrated Android APK\n        run: gradle :app:assembleDebug -PwithMnn\n\n      - name: Upload integrated APK\n        uses: actions/upload-artifact@v4\n        with:\n          name: pw-offline-studio-mnn-debug\n          path: app/build/outputs/apk/debug/app-debug.apk\n          if-no-files-found: error\n          retention-days: 14\n\n      - name: Upload MNN native libraries
+      - name: Build integrated Android APK
+        run: gradle --no-daemon :app:assembleDebug -PwithMnn
+
+      - name: Upload integrated APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pw-offline-studio-mnn-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload MNN native libraries
         uses: actions/upload-artifact@v4
         with:
           name: mnn-diffusion-android-arm64
