@@ -110,6 +110,18 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
             }
         });
 
+        // A joinable std::thread calls std::terminate() when destroyed.
+        // Keep this guard alive across Diffusion::run so exceptions also stop
+        // and join the diagnostic worker before stack unwinding destroys it.
+        struct MemoryMonitorGuard {
+            std::atomic<bool>& running;
+            std::thread& worker;
+            ~MemoryMonitorGuard() {
+                running.store(false);
+                if (worker.joinable()) worker.join();
+            }
+        } memoryMonitorGuard{monitorRunning, memoryMonitor};
+
         const bool ok = session->engine->run(promptText, outputFile, steps, seed, [](int) {});
         monitorRunning.store(false);
         if (memoryMonitor.joinable()) memoryMonitor.join();
