@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <mutex>
 #include "diffusion/diffusion.hpp"
 
 using MNN::DIFFUSION::Diffusion;
@@ -16,15 +17,22 @@ using MNN::DIFFUSION::DiffusionModelType;
 namespace {
 struct PWDiffusionSession { std::unique_ptr<Diffusion> engine; };
 constexpr const char* TAG = "PWOfflineMNN";
+std::mutex diagnosticMutex;
 void logInfo(const char* msg) { __android_log_print(ANDROID_LOG_INFO, TAG, "%s", msg); }
 void logError(const char* msg) { __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", msg); }
-void writeDiagnostic(const std::string& path, const std::string& stage, int sample = -1) {
+void resetDiagnostic(const std::string& path) {
+    std::lock_guard<std::mutex> lock(diagnosticMutex);
     std::ofstream out(path, std::ios::trunc);
+    out << "MNN diagnostic session started" << std::endl;
+}
+void writeDiagnostic(const std::string& path, const std::string& stage, int sample = -1) {
+    std::lock_guard<std::mutex> lock(diagnosticMutex);
+    std::ofstream out(path, std::ios::app);
     if (out.good()) {
         out << stage;
         if (sample >= 0) out << " | sample=" << sample;
         out << std::endl;
-        // Persist process and system memory at each checkpoint.
+        // Append every checkpoint so a later write cannot erase earlier samples.
         std::ifstream proc("/proc/self/status");
         std::string line;
         while (std::getline(proc, line)) {
@@ -73,6 +81,7 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
     if (!diagnosticChars) return JNI_FALSE;
     const std::string diagnosticFile(diagnosticChars);
     env->ReleaseStringUTFChars(diagnosticPath, diagnosticChars);
+    resetDiagnostic(diagnosticFile);
     writeDiagnostic(diagnosticFile, "JNI nativeGenerate: entered");
     const char* promptChars = env->GetStringUTFChars(prompt, nullptr);
     const char* outputChars = env->GetStringUTFChars(outputPath, nullptr);
@@ -94,7 +103,7 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
         std::thread memoryMonitor([&]() {
             int sample = 0;
             while (monitorRunning.load()) {
-                std::this_thread::sleep_for(std::chrono::seconds(2));
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
                 if (!monitorRunning.load()) break;
                 ++sample;
                 writeDiagnostic(diagnosticFile, "INFERENCE_RUNNING: memory monitor", sample);
