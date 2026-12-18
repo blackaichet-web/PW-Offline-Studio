@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -16,12 +17,17 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var gallery: GridLayout
     private lateinit var status: TextView
+    private lateinit var prompt: EditText
+    private lateinit var generateButton: Button
     private val prefs by lazy { getSharedPreferences("pw_offline", MODE_PRIVATE) }
     private val imageUris = mutableListOf<String>()
+    private val executor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,34 +43,29 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(15, 17, 24))
         }
         val scroll = ScrollView(this)
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(label("PW OFFLINE STUDIO", 25f, Color.WHITE, true))
-        content.addView(label("Локальная студия изображений", 15f, Color.LTGRAY, false))
+        content.addView(label("Локальная студия изображений · ARM64", 15f, Color.LTGRAY, false))
         content.addView(label("Промпт", 14f, Color.WHITE, true))
-        val prompt = EditText(this).apply {
+        prompt = EditText(this).apply {
             hint = "Опиши изображение..."
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            minLines = 3
-            gravity = Gravity.TOP
-            setPadding(14, 12, 14, 12)
+            setHintTextColor(Color.GRAY); setTextColor(Color.WHITE); textSize = 15f
+            minLines = 3; gravity = Gravity.TOP; setPadding(14, 12, 14, 12)
             setBackgroundColor(Color.rgb(35, 38, 49))
         }
         content.addView(prompt, params())
-        content.addView(label("Модель и офлайн-режим", 18f, Color.WHITE, true))
-        val modelButton = button("Выбрать папку с моделью") { chooseModelFolder() }
-        content.addView(modelButton, params())
-        content.addView(label("Пока приложение не содержит подключённого AI-движка. Выбор папки сохранит доступ к ней, но сам по себе не запускает генерацию.", 13f, Color.rgb(255, 202, 120), false))
+        content.addView(label("Модель Stable Diffusion 1.5 (MNN)", 18f, Color.WHITE, true))
+        content.addView(button("Выбрать папку с моделью") { chooseModelFolder() }, params())
+        content.addView(label("Нужны совместимые файлы MNN: text_encoder.mnn, unet.mnn, vae_decoder.mnn и tokenizer.mtok. Они не входят в APK.", 13f, Color.rgb(255, 202, 120), false))
+        generateButton = button("Сгенерировать изображение") { generateImage() }
+        content.addView(generateButton, params())
+        content.addView(label("Первая загрузка модели может занять время. Обработка выполняется локально; сеть приложению не требуется.", 12f, Color.LTGRAY, false))
         content.addView(label("Локальная галерея", 18f, Color.WHITE, true))
         content.addView(button("Импортировать изображения") { importImages() }, params())
         status = label("Галерея хранится на этом устройстве.", 13f, Color.LTGRAY, false)
         content.addView(status)
         gallery = GridLayout(this).apply { columnCount = 2 }
         content.addView(gallery, params())
-        content.addView(label("Генерация станет доступна после интеграции и тестирования нативного движка.", 13f, Color.LTGRAY, false))
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -72,9 +73,7 @@ class MainActivity : Activity() {
 
     private fun label(value: String, size: Float, color: Int, bold: Boolean): TextView =
         TextView(this).apply {
-            text = value
-            textSize = size
-            setTextColor(color)
+            text = value; textSize = size; setTextColor(color)
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, 12, 0, 12)
         }
@@ -84,19 +83,16 @@ class MainActivity : Activity() {
     ).apply { bottomMargin = 10 }
 
     private fun button(value: String, action: () -> Unit) = Button(this).apply {
-        text = value
-        setOnClickListener { action() }
+        text = value; setOnClickListener { action() }
     }
 
     private fun chooseModelFolder() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-        startActivityForResult(intent, REQUEST_MODEL_FOLDER)
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQUEST_MODEL_FOLDER)
     }
 
     private fun importImages() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         startActivityForResult(intent, REQUEST_IMAGES)
@@ -107,38 +103,82 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) return
         when (requestCode) {
-            REQUEST_MODEL_FOLDER -> {
-                data.data?.let { uri ->
-                    val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                    contentResolver.takePersistableUriPermission(uri, flags)
-                    prefs.edit().putString("model_tree_uri", uri.toString()).apply()
-                    inspectModelFolder(uri)
-                }
+            REQUEST_MODEL_FOLDER -> data.data?.let { uri ->
+                val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                contentResolver.takePersistableUriPermission(uri, flags)
+                prefs.edit().putString("model_tree_uri", uri.toString()).apply()
+                inspectModelFolder(uri)
             }
             REQUEST_IMAGES -> {
                 val flags = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
-                data.clipData?.let { clip ->
-                    for (i in 0 until clip.itemCount) addImage(clip.getItemAt(i).uri, flags)
-                } ?: data.data?.let { addImage(it, flags) }
-                saveGallery()
-                renderGallery()
+                data.clipData?.let { clip -> for (i in 0 until clip.itemCount) addImage(clip.getItemAt(i).uri, flags) }
+                    ?: data.data?.let { addImage(it, flags) }
+                saveGallery(); renderGallery()
             }
         }
     }
 
     private fun inspectModelFolder(uri: Uri) {
         val folder = DocumentFile.fromTreeUri(this, uri)
-        if (folder == null || !folder.isDirectory) {
-            status.text = "Не удалось открыть выбранную папку модели."
-            return
-        }
-        val required = listOf("text_encoder.mnn", "unet.mnn", "vae_decoder.mnn", "tokenizer.mtok")
+        if (folder == null || !folder.isDirectory) { status.text = "Не удалось открыть выбранную папку модели."; return }
         val present = folder.listFiles().mapNotNull { it.name }.toSet()
+        val required = listOf("text_encoder.mnn", "unet.mnn", "vae_decoder.mnn", "tokenizer.mtok")
         val missing = required.filterNot { present.contains(it) }
-        status.text = if (missing.isEmpty()) {
-            "Файлы модели найдены. Нативный движок MNN пока не подключён."
+        status.text = if (missing.isEmpty()) "Файлы модели найдены. Можно пробовать запуск." else "Не найдены: ${missing.joinToString()}"
+    }
+
+    private fun generateImage() {
+        val tree = prefs.getString("model_tree_uri", null)?.let(Uri::parse)
+        val text = prompt.text.toString().trim()
+        if (tree == null) { status.text = "Сначала выбери папку с моделью."; return }
+        if (text.isEmpty()) { status.text = "Введи описание изображения."; return }
+        generateButton.isEnabled = false
+        status.text = "Подготовка модели и запуск локального движка…"
+        executor.execute {
+            var handle = 0L
+            try {
+                val modelDir = File(filesDir, "models/sd15")
+                if (modelDir.exists()) modelDir.deleteRecursively()
+                modelDir.mkdirs()
+                val source = DocumentFile.fromTreeUri(this, tree) ?: error("Папка модели недоступна")
+                copyTree(source, modelDir)
+                val required = listOf("text_encoder.mnn", "unet.mnn", "vae_decoder.mnn", "tokenizer.mtok")
+                val missing = required.filterNot { File(modelDir, it).isFile }
+                if (missing.isNotEmpty()) error("Не найдены файлы: ${missing.joinToString()}")
+                val native = NativeDiffusion()
+                handle = native.nativeCreate(modelDir.absolutePath, 0L.toInt())
+                if (handle == 0L) error("MNN не смог загрузить модель. Проверь формат файлов и поддержку OpenCL.")
+                val outputDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
+                outputDir.mkdirs()
+                val output = File(outputDir, "pw_${System.currentTimeMillis()}.png")
+                val ok = native.nativeGenerate(handle, text, output.absolutePath, 20, (System.currentTimeMillis() % Int.MAX_VALUE).toInt())
+                if (!ok || !output.isFile || output.length() == 0L) error("Движок не смог создать изображение.")
+                val uri = Uri.fromFile(output)
+                runOnUiThread {
+                    if (!imageUris.contains(uri.toString())) imageUris.add(uri.toString())
+                    saveGallery(); renderGallery(); status.text = "Готово: ${output.name}"
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Ошибка генерации: ${e.message ?: "неизвестная ошибка"}" }
+            } finally {
+                if (handle != 0L) try { NativeDiffusion().nativeRelease(handle) } catch (_: Exception) {}
+                runOnUiThread { generateButton.isEnabled = true }
+            }
+        }
+    }
+
+    private fun copyTree(source: DocumentFile, destination: File) {
+        if (source.isDirectory) {
+            destination.mkdirs()
+            source.listFiles().forEach { child ->
+                val name = child.name ?: return@forEach
+                copyTree(child, File(destination, name))
+            }
         } else {
-            "Папка выбрана. Не найдены: ${missing.joinToString()}"
+            contentResolver.openInputStream(source.uri)?.use { input ->
+                destination.parentFile?.mkdirs()
+                destination.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Не удалось прочитать ${source.name}")
         }
     }
 
@@ -146,9 +186,7 @@ class MainActivity : Activity() {
         try {
             contentResolver.takePersistableUriPermission(uri, flags)
             if (!imageUris.contains(uri.toString())) imageUris.add(uri.toString())
-        } catch (_: SecurityException) {
-            status.text = "Не удалось сохранить доступ к одному из файлов."
-        }
+        } catch (_: SecurityException) { status.text = "Не удалось сохранить доступ к одному из файлов." }
     }
 
     private fun saveGallery() {
@@ -176,10 +214,7 @@ class MainActivity : Activity() {
                         startActivity(Intent.createChooser(viewIntent, "Открыть изображение"))
                     }
                     setOnLongClickListener {
-                        imageUris.remove(value)
-                        saveGallery()
-                        renderGallery()
-                        true
+                        imageUris.remove(value); saveGallery(); renderGallery(); true
                     }
                 } catch (_: Exception) { visibility = View.GONE }
             }
@@ -187,6 +222,8 @@ class MainActivity : Activity() {
         }
         if (imageUris.isEmpty()) status.text = "Пока нет изображений. Импортируй файлы для локальной галереи."
     }
+
+    override fun onDestroy() { executor.shutdown(); super.onDestroy() }
 
     companion object {
         private const val REQUEST_MODEL_FOLDER = 4101
