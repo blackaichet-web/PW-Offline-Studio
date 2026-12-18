@@ -34,7 +34,9 @@ jobs:
           set -euxo pipefail
           SDKMANAGER="$(command -v sdkmanager)"
           "$SDKMANAGER" --version
+          set +o pipefail
           yes | "$SDKMANAGER" --licenses
+          set -o pipefail
           "$SDKMANAGER" "ndk;27.2.12479018"
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
 
