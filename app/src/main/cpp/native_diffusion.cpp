@@ -23,15 +23,15 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeCreate(JNIEnv* env, jobject,
     const std::string path(chars);
     env->ReleaseStringUTFChars(modelPath, chars);
     try {
-        logInfo("nativeCreate: creating Stable Diffusion 1.5 engine with OpenCL");
+        logInfo("nativeCreate: creating Stable Diffusion 1.5 engine with CPU backend (OpenCL disabled for diagnosis)");
         auto session = std::make_unique<PWDiffusionSession>();
         session->engine.reset(Diffusion::createDiffusion(
             path, DiffusionModelType::STABLE_DIFFUSION_1_5,
-            MNNForwardType::MNN_FORWARD_OPENCL, static_cast<int>(memoryMode)));
+            MNNForwardType::MNN_FORWARD_CPU, static_cast<int>(memoryMode)));
         if (!session->engine) { logError("MNN createDiffusion returned null"); return 0; }
-        logInfo("nativeCreate: engine created; loading model files");
+        logInfo("nativeCreate: CPU engine created; loading model files");
         if (!session->engine->load()) { logError("MNN model load returned false"); return 0; }
-        logInfo("nativeCreate: model loaded successfully");
+        logInfo("nativeCreate: model loaded successfully on CPU");
         return reinterpret_cast<jlong>(session.release());
     } catch (const std::exception& e) { __android_log_print(ANDROID_LOG_ERROR, TAG, "nativeCreate exception: %s", e.what()); return 0; }
       catch (...) { logError("nativeCreate: unknown native initialization error"); return 0; }
@@ -53,12 +53,12 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
     env->ReleaseStringUTFChars(prompt, promptChars);
     env->ReleaseStringUTFChars(outputPath, outputChars);
     try {
-        logInfo("nativeGenerate: starting inference");
+        logInfo("nativeGenerate: starting CPU inference");
         const bool ok = session->engine->run(promptText, outputFile, steps, seed, [](int) {});
-        logInfo(ok ? "nativeGenerate: inference completed" : "nativeGenerate: inference returned false");
+        logInfo(ok ? "nativeGenerate: CPU inference completed" : "nativeGenerate: CPU inference returned false");
         return ok ? JNI_TRUE : JNI_FALSE;
     } catch (const std::exception& e) { __android_log_print(ANDROID_LOG_ERROR, TAG, "nativeGenerate exception: %s", e.what()); return JNI_FALSE; }
-      catch (...) { logError("nativeGenerate: unknown error"); return JNI_FALSE; }
+      catch (...) { logError("nativeGenerate: unknown CPU inference error"); return JNI_FALSE; }
 }
 
 extern "C" JNIEXPORT void JNICALL
