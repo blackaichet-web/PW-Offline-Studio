@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var prompt: EditText
     private lateinit var generateButton: Button
+    private lateinit var modelFolderStatus: TextView
     private val prefs by lazy { getSharedPreferences("pw_offline", MODE_PRIVATE) }
     private val imageUris = mutableListOf<String>()
     private val executor = Executors.newSingleThreadExecutor()
@@ -34,6 +35,7 @@ class MainActivity : Activity() {
         imageUris.addAll(prefs.getStringSet("gallery_uris", emptySet()).orEmpty())
         buildScreen()
         renderGallery()
+        restoreModelFolderStatus()
         val previousStage = prefs.getString("diagnostic_stage", null)
         val nativeStage = nativeDiagnosticFile().takeIf { it.isFile }?.readText()?.trim().orEmpty()
         if (nativeStage.isNotBlank()) {
@@ -63,6 +65,8 @@ class MainActivity : Activity() {
         content.addView(prompt, params())
         content.addView(label("Модель Stable Diffusion 1.5 (MNN)", 18f, Color.WHITE, true))
         content.addView(button("Выбрать папку с моделью") { chooseModelFolder() }, params())
+        modelFolderStatus = label("Папка модели не выбрана.", 12f, Color.LTGRAY, false)
+        content.addView(modelFolderStatus)
         content.addView(label("Нужны совместимые файлы MNN: text_encoder.mnn, unet.mnn, vae_decoder.mnn и tokenizer.mtok. Они не входят в APK.", 13f, Color.rgb(255, 202, 120), false))
         generateButton = button("Сгенерировать изображение") { generateImage() }
         content.addView(generateButton, params())
@@ -113,7 +117,7 @@ class MainActivity : Activity() {
             REQUEST_MODEL_FOLDER -> data.data?.let { uri ->
                 val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 contentResolver.takePersistableUriPermission(uri, flags)
-                prefs.edit().putString("model_tree_uri", uri.toString()).apply()
+                prefs.edit().putString("model_tree_uri", uri.toString()).remove("cached_model_uri").apply()
                 inspectModelFolder(uri)
             }
             REQUEST_IMAGES -> {
@@ -131,7 +135,24 @@ class MainActivity : Activity() {
         val present = folder.listFiles().mapNotNull { it.name }.toSet()
         val required = listOf("text_encoder.mnn", "unet.mnn", "vae_decoder.mnn", "tokenizer.mtok")
         val missing = required.filterNot { present.contains(it) }
+        val label = folder.name ?: uri.lastPathSegment ?: "выбранная папка"
+        modelFolderStatus.text = "Модель: $label"
         status.text = if (missing.isEmpty()) "Файлы модели найдены. Можно пробовать запуск." else "Не найдены: ${missing.joinToString()}"
+    }
+
+    private fun restoreModelFolderStatus() {
+        val saved = prefs.getString("model_tree_uri", null) ?: return
+        val uri = Uri.parse(saved)
+        try {
+            val folder = DocumentFile.fromTreeUri(this, uri)
+            if (folder != null && folder.isDirectory) {
+                modelFolderStatus.text = "Сохранённая папка модели: ${folder.name ?: "выбрана"}"
+            } else {
+                modelFolderStatus.text = "Доступ к сохранённой папке потерян. Выбери её снова."
+            }
+        } catch (_: Exception) {
+            modelFolderStatus.text = "Нет доступа к папке модели. Выбери её снова."
+        }
     }
 
     private fun saveDiagnosticStage(stage: String) {
@@ -154,21 +175,30 @@ class MainActivity : Activity() {
         executor.execute {
             var handle = 0L
             try {
-                saveDiagnosticStage("начало копирования файлов модели")
+                val source = DocumentFile.fromTreeUri(this, tree) ?: error("Папка модели недоступна. Выбери папку заново.")
+                if (!source.isDirectory) error("Выбранный путь больше не является папкой модели.")
                 val modelDir = File(filesDir, "models/sd15")
-                if (modelDir.exists()) modelDir.deleteRecursively()
-                modelDir.mkdirs()
-                val source = DocumentFile.fromTreeUri(this, tree) ?: error("Папка модели недоступна")
-                copyTree(source, modelDir)
-                saveDiagnosticStage("копирование модели завершено")
                 val required = listOf("text_encoder.mnn", "unet.mnn", "vae_decoder.mnn", "tokenizer.mtok")
-                val missing = required.filterNot { File(modelDir, it).isFile }
-                if (missing.isNotEmpty()) error("Не найдены файлы: ${missing.joinToString()}")
-                saveDiagnosticStage("перед nativeCreate: загрузка MNN на CPU")
+                val cachedFor = prefs.getString("cached_model_uri", null)
+                val cacheValid = cachedFor == tree.toString() && required.all { File(modelDir, it).isFile && File(modelDir, it).length() > 0L }
+                if (!cacheValid) {
+                    saveDiagnosticStage("копирование файлов модели в локальный кэш")
+                    if (modelDir.exists()) modelDir.deleteRecursively()
+                    modelDir.mkdirs()
+                    copyTree(source, modelDir)
+                    val missing = required.filterNot { File(modelDir, it).isFile && File(modelDir, it).length() > 0L }
+                    if (missing.isNotEmpty()) error("Не найдены или пустые файлы модели: ${missing.joinToString()}")
+                    prefs.edit().putString("cached_model_uri", tree.toString()).commit()
+                    saveDiagnosticStage("кэш модели сохранён")
+                } else {
+                    saveDiagnosticStage("используется сохранённая локальная копия модели")
+                }
+                saveDiagnosticStage("перед nativeCreate: загрузка MNN на OpenCL")
                 val native = NativeDiffusion()
-                handle = native.nativeCreate(modelDir.absolutePath, 0L.toInt())
+                // MNNForwardType::MNN_FORWARD_OPENCL = 3. This model is exported for OpenCL.
+                handle = native.nativeCreate(modelDir.absolutePath, 0, 3)
                 saveDiagnosticStage("nativeCreate завершился, handle=$handle")
-                if (handle == 0L) error("MNN не смог загрузить модель. Проверь формат файлов и поддержку OpenCL.")
+                if (handle == 0L) error("MNN не смог загрузить модель через OpenCL. Проверь, поддерживает ли устройство OpenCL и совместимы ли файлы модели.")
                 val outputDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
                 outputDir.mkdirs()
                 val output = File(outputDir, "pw_${System.currentTimeMillis()}.png")
