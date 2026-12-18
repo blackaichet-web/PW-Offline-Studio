@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <exception>
+#include <fstream>
 #include "diffusion/diffusion.hpp"
 
 using MNN::DIFFUSION::Diffusion;
@@ -13,6 +14,11 @@ struct PWDiffusionSession { std::unique_ptr<Diffusion> engine; };
 constexpr const char* TAG = "PWOfflineMNN";
 void logInfo(const char* msg) { __android_log_print(ANDROID_LOG_INFO, TAG, "%s", msg); }
 void logError(const char* msg) { __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", msg); }
+void writeDiagnostic(const std::string& path, const char* stage) {
+    std::ofstream out(path, std::ios::trunc);
+    if (out.good()) { out << stage << std::endl; out.flush(); }
+    __android_log_print(ANDROID_LOG_INFO, TAG, "diagnostic: %s", stage);
+}
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -39,9 +45,14 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeCreate(JNIEnv* env, jobject,
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, jlong handle,
-    jstring prompt, jstring outputPath, jint steps, jint seed) {
+    jstring prompt, jstring outputPath, jint steps, jint seed, jstring diagnosticPath) {
     auto* session = reinterpret_cast<PWDiffusionSession*>(handle);
     if (!session || !session->engine) return JNI_FALSE;
+    const char* diagnosticChars = env->GetStringUTFChars(diagnosticPath, nullptr);
+    if (!diagnosticChars) return JNI_FALSE;
+    const std::string diagnosticFile(diagnosticChars);
+    env->ReleaseStringUTFChars(diagnosticPath, diagnosticChars);
+    writeDiagnostic(diagnosticFile, "JNI nativeGenerate: entered");
     const char* promptChars = env->GetStringUTFChars(prompt, nullptr);
     const char* outputChars = env->GetStringUTFChars(outputPath, nullptr);
     if (!promptChars || !outputChars) {
@@ -53,12 +64,14 @@ Java_com_pwoffline_studio_NativeDiffusion_nativeGenerate(JNIEnv* env, jobject, j
     env->ReleaseStringUTFChars(prompt, promptChars);
     env->ReleaseStringUTFChars(outputPath, outputChars);
     try {
+        writeDiagnostic(diagnosticFile, "JNI nativeGenerate: immediately before Diffusion::run");
         logInfo("nativeGenerate: starting CPU inference");
         const bool ok = session->engine->run(promptText, outputFile, steps, seed, [](int) {});
+        writeDiagnostic(diagnosticFile, ok ? "JNI nativeGenerate: Diffusion::run returned true" : "JNI nativeGenerate: Diffusion::run returned false");
         logInfo(ok ? "nativeGenerate: CPU inference completed" : "nativeGenerate: CPU inference returned false");
         return ok ? JNI_TRUE : JNI_FALSE;
-    } catch (const std::exception& e) { __android_log_print(ANDROID_LOG_ERROR, TAG, "nativeGenerate exception: %s", e.what()); return JNI_FALSE; }
-      catch (...) { logError("nativeGenerate: unknown CPU inference error"); return JNI_FALSE; }
+    } catch (const std::exception& e) { writeDiagnostic(diagnosticFile, "JNI nativeGenerate: caught C++ exception"); __android_log_print(ANDROID_LOG_ERROR, TAG, "nativeGenerate exception: %s", e.what()); return JNI_FALSE; }
+      catch (...) { writeDiagnostic(diagnosticFile, "JNI nativeGenerate: caught unknown C++ exception"); logError("nativeGenerate: unknown CPU inference error"); return JNI_FALSE; }
 }
 
 extern "C" JNIEXPORT void JNICALL
